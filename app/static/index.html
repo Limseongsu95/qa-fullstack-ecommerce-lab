@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QA Fullstack E-Commerce Lab</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; background: #f4f6f9; color: #1f2937; }
+    header { background: #111827; color: #fff; padding: 16px 32px; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 20px; }
+    .container { max-width: 1100px; margin: 24px auto; padding: 0 20px; display: grid; grid-template-columns: 2fr 1fr; gap: 24px; }
+    .card { background: #fff; border-radius: 10px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+    .product { border: 1px solid #e5e7eb; border-radius: 8px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; }
+    .product h3 { margin: 0 0 6px; font-size: 16px; }
+    .price { font-weight: 700; color: #2563eb; margin-bottom: 10px; }
+    button { background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 9px 14px; cursor: pointer; font-weight: 600; }
+    button:hover { background: #1d4ed8; }
+    button:disabled { background: #9ca3af; cursor: not-allowed; }
+    button.secondary { background: #e5e7eb; color: #1f2937; }
+    .banner { padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; font-weight: 600; display: none; }
+    .banner.error { background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
+    .banner.success { background: #dcfce7; color: #15803d; border: 1px solid #86efac; }
+    .banner.loading { background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; }
+    .cart-item { display: flex; justify-content: space-between; border-bottom: 1px solid #f3f4f6; padding: 8px 0; font-size: 14px; }
+    input { width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; margin-bottom: 10px; }
+    .total { font-size: 18px; font-weight: 700; margin: 14px 0; display: flex; justify-content: space-between; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🛒 QA Fullstack E-Commerce Lab</h1>
+    <div data-testid="cart-badge">장바구니: <span id="cart-count">0</span>개</div>
+  </header>
+
+  <div class="container">
+    <div class="card">
+      <div id="loading-banner" class="banner loading" data-testid="loading-banner">상품 데이터를 불러오는 중입니다...</div>
+      <div id="error-banner" class="banner error" data-testid="error-banner"></div>
+      <div id="success-banner" class="banner success" data-testid="success-banner"></div>
+
+      <h2 style="margin-top:0;">상품 목록</h2>
+      <div id="product-list" class="grid" data-testid="product-list"></div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0;">장바구니 & 결제</h2>
+      <div id="cart-items" data-testid="cart-items">
+        <p style="color:#6b7280;">장바구니가 비어 있습니다.</p>
+      </div>
+
+      <div class="total">
+        <span>총 결제 금액</span>
+        <span id="cart-total" data-testid="cart-total">0원</span>
+      </div>
+
+      <form id="checkout-form">
+        <input type="text" id="customer-name" data-testid="customer-name" placeholder="주문자 이름 (예: 임성수)" required />
+        <input type="email" id="customer-email" data-testid="customer-email" placeholder="이메일 (예: qa@example.com)" required />
+        <button type="submit" id="checkout-btn" data-testid="checkout-btn" style="width:100%;" disabled>결제하기</button>
+      </form>
+      <button type="button" class="secondary" id="clear-cart-btn" data-testid="clear-cart-btn" style="width:100%; margin-top:8px;">장바구니 비우기</button>
+    </div>
+  </div>
+
+  <script>
+    let products = [];
+    let cart = {}; // product_id -> qty
+
+    const loadingBanner = document.getElementById("loading-banner");
+    const errorBanner = document.getElementById("error-banner");
+    const successBanner = document.getElementById("success-banner");
+
+    function showBanner(el, text) {
+      [loadingBanner, errorBanner, successBanner].forEach(b => b.style.display = "none");
+      if (el) {
+        el.textContent = text;
+        el.style.display = "block";
+      }
+    }
+
+    function formatKRW(n) {
+      return n.toLocaleString("ko-KR") + "원";
+    }
+
+    async function loadProducts() {
+      showBanner(loadingBanner, "상품 데이터를 불러오는 중입니다...");
+      try {
+        const res = await fetch("/api/products");
+        if (!res.ok) throw new Error(`서버 오류가 발생했습니다. (HTTP ${res.status})`);
+        const data = await res.json();
+        products = data.items || [];
+        if (products.length === 0) {
+          document.getElementById("product-list").innerHTML = "<p data-testid='empty-state'>표시할 상품이 없습니다.</p>";
+        } else {
+          renderProducts();
+        }
+        showBanner(null);
+      } catch (err) {
+        showBanner(errorBanner, `상품을 불러오지 못했습니다: ${err.message}`);
+      }
+    }
+
+    function renderProducts() {
+      const container = document.getElementById("product-list");
+      container.innerHTML = "";
+      products.forEach(p => {
+        const div = document.createElement("div");
+        div.className = "product";
+        div.setAttribute("data-testid", `product-card-${p.id}`);
+        div.innerHTML = `
+          <div>
+            <h3>${p.name}</h3>
+            <div style="font-size:12px; color:#6b7280; margin-bottom:6px;">${p.category} · 재고 ${p.stock}개</div>
+            <div class="price">${formatKRW(p.price)}</div>
+          </div>
+          <button data-testid="add-to-cart-${p.id}">장바구니 담기</button>
+        `;
+        div.querySelector("button").addEventListener("click", () => addToCart(p.id));
+        container.appendChild(div);
+      });
+    }
+
+    function addToCart(productId) {
+      cart[productId] = (cart[productId] || 0) + 1;
+      renderCart();
+    }
+
+    function renderCart() {
+      const cartEl = document.getElementById("cart-items");
+      const countEl = document.getElementById("cart-count");
+      const totalEl = document.getElementById("cart-total");
+      const checkoutBtn = document.getElementById("checkout-btn");
+
+      const entries = Object.entries(cart);
+      if (entries.length === 0) {
+        cartEl.innerHTML = '<p style="color:#6b7280;">장바구니가 비어 있습니다.</p>';
+        countEl.textContent = "0";
+        totalEl.textContent = "0원";
+        checkoutBtn.disabled = true;
+        return;
+      }
+
+      let totalCount = 0;
+      let totalAmount = 0;
+      cartEl.innerHTML = "";
+      entries.forEach(([pid, qty]) => {
+        const p = products.find(x => x.id === Number(pid));
+        if (!p) return;
+        totalCount += qty;
+        totalAmount += p.price * qty;
+        const row = document.createElement("div");
+        row.className = "cart-item";
+        row.innerHTML = `<span>${p.name} × ${qty}</span><span>${formatKRW(p.price * qty)}</span>`;
+        cartEl.appendChild(row);
+      });
+
+      countEl.textContent = totalCount;
+      totalEl.textContent = formatKRW(totalAmount);
+      checkoutBtn.disabled = false;
+    }
+
+    document.getElementById("clear-cart-btn").addEventListener("click", () => {
+      cart = {};
+      renderCart();
+    });
+
+    document.getElementById("checkout-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const customer_name = document.getElementById("customer-name").value.trim();
+      const customer_email = document.getElementById("customer-email").value.trim();
+      const items = Object.entries(cart).map(([pid, qty]) => ({
+        product_id: Number(pid),
+        quantity: qty,
+      }));
+
+      showBanner(loadingBanner, "결제를 처리 중입니다...");
+      try {
+        const res = await fetch("/api/checkout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ customer_name, customer_email, items }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `결제 실패 (HTTP ${res.status})`);
+        cart = {};
+        renderCart();
+        showBanner(successBanner, `결제 완료! 주문번호: ${data.order_id} (총 ${formatKRW(data.total_amount)})`);
+      } catch (err) {
+        showBanner(errorBanner, `결제 오류: ${err.message}`);
+      }
+    });
+
+    loadProducts();
+  </script>
+</body>
+</html>
