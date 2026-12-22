@@ -1,0 +1,79 @@
+name: Fullstack E2E & Cross-Browser Matrix
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  e2e-matrix:
+    name: E2E (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [ chromium, firefox, webkit ]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install Playwright browser (${{ matrix.browser }})
+        run: |
+          playwright install --with-deps ${{ matrix.browser }}
+
+      - name: Start FastAPI E-Commerce server & wait for health check
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          echo $! > server.pid
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/api/health > /dev/null; then
+              echo "Server is ready!"
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8000/api/health
+
+      - name: Run Playwright E2E & Chaos Mocking tests
+        env:
+          BASE_URL: http://127.0.0.1:8000
+        run: |
+          mkdir -p artifacts
+          pytest -v \
+            --browser=${{ matrix.browser }} \
+            --tracing=retain-on-failure \
+            --junitxml=artifacts/junit-${{ matrix.browser }}.xml
+
+      - name: Generate GitHub Job Summary Report
+        if: always()
+        run: |
+          python scripts/generate_summary.py ${{ matrix.browser }} artifacts/junit-${{ matrix.browser }}.xml
+
+      - name: Upload test artifacts (JUnit XML, Screenshots, Traces)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts-${{ matrix.browser }}
+          path: |
+            artifacts/
+            test-results/
+
+      - name: Stop FastAPI server
+        if: always()
+        run: |
+          if [ -f server.pid ]; then
+            kill $(cat server.pid) || true
+          fi
